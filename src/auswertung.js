@@ -7,7 +7,10 @@ export const SOLL_MIN_PRO_WOCHE = 38 * 60 + 30;
 // Sonntagsnächte über Mitternacht: der Plan rechnet bei Wochenwechsel getrennt. Für die Summe zählt
 // der ganze Dienst am Starttag. Reste laut Turnus (Wo 2, 11, 19), in Minuten.
 const SONNTAG_REST = { '10009': 81, '10011': 381, '10008': 21 };
+export const URLAUB_MIN = 330; // Urlaub zählt 5:30 pro Tag (38:30 / 7)
 export const bazMinuten = (e) => {
+  if (e.ersatz === 'frei') return 0;
+  if (e.ersatz === 'Urlaub') return URLAUB_MIN;
   if (!e.baz) return 0;
   const rest = e.endeFolgetag && wochentag(e.datum) === 6 ? (SONNTAG_REST[e.code] ?? minuten(e.ende)) : 0;
   return minuten(e.baz) + rest;
@@ -63,7 +66,7 @@ export async function auswertungWochen(db, montage, heute) {
   if (bisHeute) bisHeute.saldo = bisHeute.ist - bisHeute.soll;
 
   // Reserve-Dienste (Platzhalter) zählen mit ihrer hinterlegten bAZ, werden aber ausgewiesen
-  const reserve = eintraege.filter((e) => e.code.startsWith('6000'));
+  const reserve = eintraege.filter((e) => e.code.startsWith('6000') && e.ersatz !== 'frei');
   return {
     wochen, gesamt, bisHeute, teilweise: imPlan.length < montage.length, wochenImZeitraum: montage.length,
     reserve: { anzahl: reserve.length, min: reserve.reduce((s, e) => s + bazMinuten(e), 0) },
@@ -100,7 +103,7 @@ export async function auswertungDrz(db, von, bis, heute) {
   if (bisHeute) bisHeute.saldo = bisHeute.ist - bisHeute.soll;
   const gesamt = wochen.reduce((x, w) => ({ ist: x.ist + w.ist, soll: x.soll + w.soll }), { ist: 0, soll: 0 });
   gesamt.saldo = gesamt.ist - gesamt.soll;
-  const reserve = eintraege.filter((e) => e.code.startsWith('6000') && e.datum >= planVon && e.datum <= planBis);
+  const reserve = eintraege.filter((e) => e.code.startsWith('6000') && e.ersatz !== 'frei' && e.datum >= planVon && e.datum <= planBis);
   return {
     wochen, gesamt, bisHeute, teilweise: planTage < tageGesamt, tageImZeitraum: tageGesamt, planTage,
     reserve: { anzahl: reserve.length, min: reserve.reduce((x, e) => x + bazMinuten(e), 0) }, anzeigeVon: von, anzeigeBis: bis,

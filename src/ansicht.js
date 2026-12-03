@@ -28,7 +28,7 @@ export async function monatsDaten(db, jahr, monat) {
     const roh = byDatum.get(datum) ?? null;
     const eintrag = roh?.ruhe ? null : roh; // Ruhe sieht aus wie ein freier Tag
     const vortag = byDatum.get(addTage(datum, -1));
-    const fortsetzung = vortag?.endeFolgetag ? { code: vortag.code, ende: vortag.ende } : null;
+    const fortsetzung = vortag?.endeFolgetag && !vortag.ersatz ? { code: vortag.code, ende: vortag.ende } : null;
     const ds = tageNr(datum) * 1440;
     const wrTeile = [];
     for (const w of wr) {
@@ -44,7 +44,7 @@ export async function monatsDaten(db, jahr, monat) {
     return {
       datum, wt: wochentag(datum), wtName: TAGE[wochentag(datum)], tag: +datum.slice(8),
       eintrag, fortsetzung, wr: wrTeile, turnusWoche, imPlan,
-      reserve: !!eintrag && eintrag.code.startsWith('6000'),
+      reserve: !!eintrag && eintrag.code.startsWith('6000') && eintrag.ersatz !== 'frei',
     };
   });
 }

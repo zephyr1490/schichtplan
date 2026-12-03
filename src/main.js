@@ -1,7 +1,8 @@
 import { turnusDateiOeffnen } from './krypto.js';
 import { icsErzeugen } from './export.js';
+import { bazMinuten } from './auswertung.js';
 import { createDb } from './db.js';
-import { turnusImportieren, planErzeugen, eintragSetzen, eintragLoeschen, historie, wrAnteilBerechnen, zeitenVorschlag, folgetagKonflikt, planZuruecksetzen, allesLoeschen, wochenruhenFuerTag, wrVersetzen, historieEintragLoeschen } from './dienstplan.js';
+import { eintragErsatz, turnusImportieren, planErzeugen, eintragSetzen, eintragLoeschen, historie, wrAnteilBerechnen, zeitenVorschlag, folgetagKonflikt, planZuruecksetzen, allesLoeschen, wochenruhenFuerTag, wrVersetzen, historieEintragLoeschen } from './dienstplan.js';
 import { monatsDaten } from './ansicht.js';
 import { sicherungErstellen, sicherungEinspielen } from './sicherung.js';
 import { TAGE, addTage, wochentag, hhmm, minuten, absMin, anzeigeName } from './zeit.js';
@@ -120,6 +121,11 @@ async function zeichneKalender() {
     <section class="monat"><h2>${MONATE[m2 - 1]} ${j2}</h2>${rendern(t2)}</section>`;
 }
 
+function schichtHtml(e) {
+  if (!e.ersatz) return `<span class="code">${anzeigeName(e.code)}</span>`;
+  return `<span class="code">${e.ersatz}</span> <span class="klein">statt ${anzeigeName(e.code)}</span>`;
+}
+
 function zeiten(e) {
   if (e.ruhe) return 'Ruhe (kein Dienst)';
   return `${e.beginn}–${e.ende}${e.endeFolgetag ? ' (+1)' : ''}`;
@@ -134,9 +140,9 @@ function listeHtml(tage) {
       .filter(Boolean).join(' · ');
     return `<tr class="${klassen}"${t.imPlan ? ` data-datum="${t.datum}"` : ''}>
       <td class="kein-umbruch">${t.wtName} ${zweiStellig(t.tag)}.${zweiStellig(+t.datum.slice(5, 7))}.${t.wt === 0 && t.turnusWoche ? `<div class="klein">Wo ${t.turnusWoche}</div>` : ''}</td>
-      <td class="kein-umbruch">${e ? `<span class="code">${anzeigeName(e.code)}</span>` : (t.wr.length ? '<b>WR</b>' : t.imPlan ? 'frei' : 'kein Plan')}</td>
-      <td class="kein-umbruch">${e ? zeiten(e) : ''}</td>
-      <td class="zahl">${e && e.baz ? e.baz : ''}</td>
+      <td class="kein-umbruch">${e ? schichtHtml(e) : (t.wr.length ? '<b>WR</b>' : t.imPlan ? 'frei' : 'kein Plan')}</td>
+      <td class="kein-umbruch">${e ? (e.ersatz ? `<span class="klein">${zeiten(e)}</span>` : zeiten(e)) : ''}</td>
+      <td class="zahl">${e && e.baz && e.ersatz !== 'frei' ? hhmm(bazMinuten({ ...e, endeFolgetag: false })) : ''}</td>
       <td class="klein">${hinweise}</td></tr>`;
   }).join('');
   return `<table><thead><tr><th>Tag</th><th>Schicht</th><th>Zeit</th><th class="zahl">bAZ</th><th>Hinweis</th></tr></thead><tbody>${zeilen}</tbody></table>`;
@@ -151,7 +157,7 @@ function rasterHtml(tage) {
     const klassen = ['tag', t.wr.length ? 'wr' : '', t.reserve ? 'reserve' : '', t.datum === heute ? 'heute' : ''].join(' ');
     return `<div class="${klassen}"${t.imPlan ? ` data-datum="${t.datum}"` : ''}><span class="nr">${t.tag}</span>
       ${t.fortsetzung ? `<div class="klein">${anzeigeName(t.fortsetzung.code)} bis ${t.fortsetzung.ende}</div>` : ''}
-      ${e ? `<div class="code">${anzeigeName(e.code)}</div>${e.ruhe ? '' : `<div class="zeit">${e.beginn}–${e.ende}${e.endeFolgetag ? ' +1' : ''}</div>`}${e.nrv ? '<div class="klein">NRV</div>' : ''}` : ''}
+      ${e ? `<div class="code">${e.ersatz ? (e.ersatz === 'frei' ? 'frei' : e.ersatz) : anzeigeName(e.code)}</div>${e.ersatz ? `<div class="klein">statt ${anzeigeName(e.code)}</div>` : ''}${e.ruhe ? '' : `<div class="zeit">${e.beginn}–${e.ende}${e.endeFolgetag ? ' +1' : ''}</div>`}${e.nrv ? '<div class="klein">NRV</div>' : ''}` : ''}
       ${!e && t.wr.length ? '<div class="code">WR</div>' : ''}${t.wr.map((w) => (e ? w : w.replace(/^WR\s*/, '').replace('ganztägig', ''))).filter(Boolean).map((w) => `<div class="klein">${w}</div>`).join('')}</div>`;
   }).join('');
   const rest = (7 - ((tage[0].wt + tage.length) % 7)) % 7;
@@ -211,7 +217,7 @@ async function zeichneAuswertung() {
 // ---------------------------------------------------------------- Tag bearbeiten
 const KATEGORIEN = [['geplant', 'Geplant'], ['aenderung', 'Änderung'], ['zusatzschicht', 'Zusatzschicht']];
 const fmtZeitpunkt = (iso) => { const d = new Date(iso); return `${zweiStellig(d.getDate())}.${zweiStellig(d.getMonth() + 1)}.${d.getFullYear()} ${zweiStellig(d.getHours())}:${zweiStellig(d.getMinutes())}`; };
-const beschr = (x) => (!x ? 'frei' : x.ruhe ? `Ruhe${x.nrv ? ' NRV' : ''}` : `${anzeigeName(x.code)} ${x.beginn}–${x.ende}${x.nrv ? ' NRV' : ''}`);
+const beschr = (x) => (!x ? 'frei' : x.ruhe ? `Ruhe${x.nrv ? ' NRV' : ''}` : `${x.ersatz ? `${x.ersatz} statt ` : ''}${anzeigeName(x.code)} ${x.beginn}–${x.ende}${x.nrv ? ' NRV' : ''}`);
 const datumKurz = (d) => `${TAGE[wochentag(d)]} ${d.slice(8)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
 
 const wrZeit = (t) => `${TAGE[wochentag(t.slice(0, 10))]} ${t.slice(8, 10)}.${t.slice(5, 7)}. ${t.slice(11)}`;
@@ -243,6 +249,9 @@ async function oeffneTag(datum) {
       <label for="f-kat">Art</label>
       <select id="f-kat">${KATEGORIEN.map(([k, t]) => `<option value="${k}"${(e ? e.kategorie : 'zusatzschicht') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>
       <label class="check"><input id="f-nrv" type="checkbox"${e && e.nrv ? ' checked' : ''}> NRV (nicht rechtzeitig verständigt)</label>
+      ${e && !e.ruhe ? `<label for="f-ersatz">Statt dieses Dienstes</label>
+      <select id="f-ersatz"><option value="">Dienst wird gearbeitet</option><option value="ZA"${e.ersatz === 'ZA' ? ' selected' : ''}>ZA (Zeitausgleich)</option><option value="Urlaub"${e.ersatz === 'Urlaub' ? ' selected' : ''}>Urlaub</option>${e.code.startsWith('6000') ? `<option value="frei"${e.ersatz === 'frei' ? ' selected' : ''}>frei (zählt keine Stunden)</option>` : ''}</select>
+      <p class="klein">Der Dienst bleibt darunter gespeichert. ZA zählt die Stunden des Dienstes, Urlaub 5:30, frei nichts.</p>` : ''}
       <p id="f-wr" class="wrhinweis"></p>
       <p id="f-folge" class="klein"></p>
       <p id="f-fehler" class="klein"></p>
@@ -297,6 +306,10 @@ async function oeffneTag(datum) {
   wrHinweis();
 
   el('f-abbrechen').onclick = () => dlg.close();
+  if (el('f-ersatz')) el('f-ersatz').onchange = async () => {
+    try { await eintragErsatz(db, datum, el('f-ersatz').value || null); dlg.close(); zeichne(); }
+    catch (err) { el('f-fehler').textContent = err.message; }
+  };
   el('f-ruhe').onclick = async () => {
     await eintragSetzen(db, datum, { ruhe: true, nrv: el('f-nrv').checked, kategorie: el('f-kat').value === 'geplant' ? 'aenderung' : el('f-kat').value });
     dlg.close(); zeichne();
@@ -365,16 +378,18 @@ async function zeichneExport() {
       <li>Lege in Google Kalender einen <b>eigenen Kalender</b> namens "Dienstplan" an (am PC: calendar.google.com, links bei "Weitere Kalender" auf +, "Neuen Kalender erstellen"). So kannst du ihn jederzeit komplett löschen und neu importieren.</li>
       <li>Am PC: Zahnrad, "Einstellungen", links "Importieren &amp; Exportieren", die Datei auswählen, unter "Zum Kalender hinzufügen" den Kalender "Dienstplan" wählen, "Importieren".</li>
       <li>Am Handy: die heruntergeladene Datei antippen und mit "Kalender" öffnen, dann den Kalender "Dienstplan" wählen.</li>
-      <li>Nach Änderungen im Plan die Datei neu erzeugen und wieder importieren. Geänderte Dienste werden dabei ersetzt, sie verdoppeln sich nicht. Ein Dienst, den du im Plan gelöscht hast, bleibt im Google Kalender stehen, am einfachsten den Kalender "Dienstplan" vorher leeren.</li>
+      <li>Nach Änderungen im Plan die Datei neu erzeugen und wieder importieren. Geänderte Dienste werden dabei ersetzt, sie verdoppeln sich nicht. Dienste, die du im Plan gelöscht hast, werden als "entfällt" mitgeschickt. Ob Google sie dabei entfernt, wird gerade erprobt. Wenn nicht, leere den Kalender "Dienstplan" und importiere neu.</li>
     </ol>`;
   document.getElementById('ex-los').onclick = async () => {
     const meld = document.getElementById('ex-meldung');
     const von = document.getElementById('ex-von').value, bis = document.getElementById('ex-bis').value;
     if (!von || !bis || von > bis) { meld.textContent = 'Bitte einen gültigen Zeitraum wählen.'; return; }
-    const { text, anzahl } = icsErzeugen(await db.eintraege.toArray(), await db.wochenruhen.toArray(), { von, bis, mitWr: document.getElementById('ex-wr').checked });
-    if (!anzahl) { meld.textContent = 'In diesem Zeitraum gibt es keine Dienste.'; return; }
+    const stand = (await db.einstellungen.get('exportStand'))?.value ?? {};
+    const { text, anzahl, abgesagt, stand: neuerStand } = icsErzeugen(await db.eintraege.toArray(), await db.wochenruhen.toArray(), { von, bis, mitWr: document.getElementById('ex-wr').checked, stand });
+    if (!anzahl && !abgesagt) { meld.textContent = 'In diesem Zeitraum gibt es keine Dienste.'; return; }
+    await db.einstellungen.put({ key: 'exportStand', value: neuerStand });
     const datei = new File([text], `dienstplan-${von}-bis-${bis}.ics`, { type: 'text/calendar' });
-    meld.textContent = `${anzahl} Termine erzeugt.`;
+    meld.textContent = `${anzahl} Termine erzeugt${abgesagt ? `, ${abgesagt} als entfallen markiert` : ''}.`;
     if (navigator.canShare && navigator.canShare({ files: [datei] })) {
       try { await navigator.share({ files: [datei] }); return; } catch (e) { if (e.name === 'AbortError') return; }
     }

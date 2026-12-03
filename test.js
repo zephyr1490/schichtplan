@@ -167,3 +167,50 @@ ok((await historie(db2)).length === vorLoesch - 1 && (await wochenruhenFuerTag(d
   ok(b.anzahl === 7 - alle.filter((e) => e.datum >= '2026-12-14' && e.datum <= '2026-12-20' && (e.ruhe)).length - 0 + wrs.filter((w) => w.ende.slice(0, 10) >= '2026-12-14' && w.start.slice(0, 10) <= '2026-12-20').length - (7 - alle.filter((e) => e.datum >= '2026-12-14' && e.datum <= '2026-12-20').length), 'ICS: Zeitraum und WR-Option');
   ok(a.text.split('BEGIN:VEVENT').length - 1 === a.anzahl && a.text.split('END:VEVENT').length - 1 === a.anzahl, 'ICS: BEGIN/END ausgeglichen');
 }
+
+// ---- ZA / Urlaub / frei und "entfällt" im Export
+{
+  const { icsErzeugen } = await import('./src/export.js');
+  const { eintragErsatz } = await import('./src/dienstplan.js');
+  const { bazMinuten } = await import('./src/auswertung.js');
+  const edb = createDb('testersatz');
+  await turnusImportieren(edb, fs.readFileSync('daten/turnus_schichten.csv', 'utf8'), fs.readFileSync('daten/turnus_wochenruhe.csv', 'utf8'), '2026-12-13');
+  await planErzeugen(edb, '2026-12-14', 27);
+  const vorher = await edb.eintraege.get('2026-12-14'); // Kr7, bAZ 11:13
+  await eintragErsatz(edb, '2026-12-14', 'ZA');
+  let e = await edb.eintraege.get('2026-12-14');
+  ok(e.ersatz === 'ZA' && e.code === '10007' && e.baz === vorher.baz, 'ZA: Dienst bleibt darunter gespeichert');
+  ok(bazMinuten(e) === minuten(vorher.baz), 'ZA zählt die Stunden des Dienstes');
+  await eintragErsatz(edb, '2026-12-14', 'Urlaub');
+  ok(bazMinuten(await edb.eintraege.get('2026-12-14')) === 330, 'Urlaub zählt 5:30');
+  let fehler = null; try { await eintragErsatz(edb, '2026-12-14', 'frei'); } catch (x) { fehler = x; }
+  ok(!!fehler, '"frei" bei einem normalen Dienst wird abgelehnt');
+  await eintragErsatz(edb, '2026-12-14', null);
+  ok(!('ersatz' in (await edb.eintraege.get('2026-12-14'))), 'Ersatz wieder entfernt');
+  ok((await historie(edb, '2026-12-14')).length === 3, 'drei Änderungen in der Historie (ZA, Urlaub, zurück)');
+  const verf = (await edb.eintraege.toArray()).find((x) => x.code.startsWith('6000'));
+  await eintragErsatz(edb, verf.datum, 'frei');
+  const vf = await edb.eintraege.get(verf.datum);
+  ok(bazMinuten(vf) === 0 && vf.code === verf.code, 'Verfüger frei: zählt 0, Code bleibt');
+
+  // Export 1
+  await eintragErsatz(edb, '2026-12-14', 'ZA');
+  const e1 = icsErzeugen(await edb.eintraege.toArray(), [], { jetzt: 1800000000000 });
+  ok(e1.text.includes('SUMMARY:ZA (Kr7)') && e1.text.includes(`SUMMARY:Verf. – frei`), 'Export: "ZA (Kr7)" und "Verf. – frei"');
+  ok(e1.abgesagt === 0, 'Erster Export: nichts abgesagt');
+  // Dienst am 15.12. entfernen, Dienst am 16.12. wird Ruhe
+  await eintragLoeschen(edb, '2026-12-15');
+  await eintragSetzen(edb, '2026-12-17', { ruhe: true });
+  const e2 = icsErzeugen(await edb.eintraege.toArray(), [], { jetzt: 1800000100000, stand: e1.stand });
+  ok(e2.abgesagt === 2 && e2.text.includes('UID:dienst-2026-12-15@dienstplan') && (e2.text.match(/STATUS:CANCELLED/g) ?? []).length === 2, 'Zweiter Export: gelöschter Dienst und Ruhe als CANCELLED');
+  const cancelled = e2.text.split('BEGIN:VEVENT').find((b) => b.includes('dienst-2026-12-15@'));
+  ok(cancelled.includes('DTSTART;TZID=Europe/Vienna:20261215T054200') && cancelled.includes('STATUS:CANCELLED'), 'CANCELLED-Termin hat die alten Zeiten (15.12. 05:42)');
+  // Tag kommt wieder
+  await eintragSetzen(edb, '2026-12-15', { code: '10006', beginn: '05:42', ende: '20:16', baz: '13:49', kategorie: 'aenderung' });
+  const e3 = icsErzeugen(await edb.eintraege.toArray(), [], { jetzt: 1800000200000, stand: e2.stand });
+  ok(e3.text.includes('UID:dienst-2026-12-15-1@dienstplan') && !e3.text.includes('UID:dienst-2026-12-15@'), 'Wiedergekehrter Tag bekommt neue UID (…-1)');
+  const e4 = icsErzeugen(await edb.eintraege.toArray(), [], { jetzt: 1800000300000, stand: e3.stand });
+  ok(e4.text.includes('UID:dienst-2026-12-15-1@dienstplan') && !e4.text.includes('dienst-2026-12-15-2@'), 'Danach bleibt die UID stabil');
+  const e5 = icsErzeugen(await edb.eintraege.toArray(), [], { von: '2026-12-20', jetzt: 1800000400000, stand: e3.stand });
+  ok(e5.abgesagt === 0 && !e5.text.includes('2026-12-17@') && !e5.text.includes('2026-12-15'), 'Zeitraum begrenzt auch die Absagen');
+}

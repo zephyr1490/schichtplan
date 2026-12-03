@@ -210,7 +210,7 @@ export async function wrVersetzen(db, id, { start, ende }, jetzt = new Date()) {
 // Summe bAZ über einen Zeitraum (für spätere Analyse; hier nur zum Gegenprüfen)
 export async function bazSumme(db, von, bis) {
   const alle = await db.eintraege.where('datum').between(von, bis, true, true).toArray();
-  return alle.reduce((s, e) => s + (e.baz ? minuten(e.baz) : 0), 0);
+  return alle.reduce((s, e) => s + (e.baz && e.ersatz !== 'frei' ? minuten(e.baz) : 0), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -224,4 +224,22 @@ export async function planZuruecksetzen(db) {
 }
 export async function allesLoeschen(db) {
   await db.transaction('rw', db.tables, async () => { for (const t of db.tables) await t.clear(); });
+}
+
+// ZA / Urlaub / frei statt eines Dienstes. Der ursprüngliche Dienst bleibt im Eintrag erhalten (Code, Zeiten, bAZ).
+// "frei" gibt es nur bei Verfüger-Diensten (6000xx) und zählt dann keine Stunden.
+export const ERSATZ_ARTEN = ['ZA', 'Urlaub', 'frei'];
+export async function eintragErsatz(db, datum, art, jetzt = new Date()) {
+  const alt = await db.eintraege.get(datum);
+  if (!alt || alt.ruhe) throw new Error('An diesem Tag gibt es keinen Dienst.');
+  if (art && !ERSATZ_ARTEN.includes(art)) throw new Error(`Unbekannte Art: ${art}`);
+  if (art === 'frei' && !alt.code.startsWith('6000')) throw new Error('"frei" gibt es nur bei Verfüger-Diensten.');
+  const neu = { ...alt, quelle: 'manuell' };
+  if (art) neu.ersatz = art; else delete neu.ersatz;
+  if ((alt.ersatz ?? null) === (art ?? null)) return alt;
+  await db.transaction('rw', db.eintraege, db.aenderungen, async () => {
+    await db.eintraege.put(neu);
+    await db.aenderungen.add({ datum, zeitstempel: jetzt.toISOString(), alt, neu, nrv: neu.nrv ?? false });
+  });
+  return neu;
 }
