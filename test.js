@@ -148,3 +148,22 @@ ok((await historie(db2)).length === vorLoesch - 1 && (await wochenruhenFuerTag(d
   const roh = readFileSync('./public/turnus.enc.json', 'utf8');
   console.log(!ma.some((m) => roh.includes(m[1])) && !roh.includes('10011') ? 'OK    ' : 'FEHLER', 'weder Nummern noch Schichtcodes im Klartext');
 }
+
+// ---- Kalender-Export (.ics)
+{
+  const { icsErzeugen } = await import('./src/export.js');
+  const edb = createDb('testexport');
+  await turnusImportieren(edb, fs.readFileSync('daten/turnus_schichten.csv', 'utf8'), fs.readFileSync('daten/turnus_wochenruhe.csv', 'utf8'), '2026-12-13');
+  await planErzeugen(edb, '2026-12-14', 27);
+  const alle = await edb.eintraege.toArray(), wrs = await edb.wochenruhen.toArray();
+  const a = icsErzeugen(alle, wrs, { jetzt: 1800000000000 });
+  ok(a.text.includes('\r\n') && !/[^\r]\n/.test(a.text), 'ICS: Zeilenenden CRLF');
+  ok(a.anzahl === alle.filter((e) => !e.ruhe).length, `ICS: ein Termin je Dienst (${a.anzahl})`);
+  ok(a.text.includes('SUMMARY:Kr7') && a.text.includes('DTSTART;TZID=Europe/Vienna:20261214T055600') && a.text.includes('DTEND;TZID=Europe/Vienna:20261214T175400'), 'ICS: Kr7 am 14.12. 05:56-17:54');
+  const nacht = alle.find((e) => e.endeFolgetag);
+  ok(a.text.includes(`DTSTART;TZID=Europe/Vienna:${nacht.datum.replaceAll('-', '')}T${nacht.beginn.replace(':', '')}00`) && a.text.includes(`DTEND;TZID=Europe/Vienna:${addTage(nacht.datum, 1).replaceAll('-', '')}T${nacht.ende.replace(':', '')}00`), `ICS: Nachtdienst ${nacht.code} am ${nacht.datum} endet am Folgetag`);
+  ok(a.text.includes('UID:dienst-2026-12-14@dienstplan'), 'ICS: UID hängt am Datum');
+  const b = icsErzeugen(alle, wrs, { von: '2026-12-14', bis: '2026-12-20', mitWr: true, jetzt: 1800000000000 });
+  ok(b.anzahl === 7 - alle.filter((e) => e.datum >= '2026-12-14' && e.datum <= '2026-12-20' && (e.ruhe)).length - 0 + wrs.filter((w) => w.ende.slice(0, 10) >= '2026-12-14' && w.start.slice(0, 10) <= '2026-12-20').length - (7 - alle.filter((e) => e.datum >= '2026-12-14' && e.datum <= '2026-12-20').length), 'ICS: Zeitraum und WR-Option');
+  ok(a.text.split('BEGIN:VEVENT').length - 1 === a.anzahl && a.text.split('END:VEVENT').length - 1 === a.anzahl, 'ICS: BEGIN/END ausgeglichen');
+}

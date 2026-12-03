@@ -1,4 +1,5 @@
 import { turnusDateiOeffnen } from './krypto.js';
+import { icsErzeugen } from './export.js';
 import { createDb } from './db.js';
 import { turnusImportieren, planErzeugen, eintragSetzen, eintragLoeschen, historie, wrAnteilBerechnen, zeitenVorschlag, folgetagKonflikt, planZuruecksetzen, allesLoeschen, wochenruhenFuerTag, wrVersetzen, historieEintragLoeschen } from './dienstplan.js';
 import { monatsDaten } from './ansicht.js';
@@ -30,7 +31,7 @@ async function start() {
 }
 
 function zeichneNav() {
-  const punkte = [['kalender', 'Kalender'], ['auswertung', 'Auswertung'], ['typen', 'Schichttypen'], ['historie', 'Historie'], ['sicherung', 'Sicherung']];
+  const punkte = [['kalender', 'Kalender'], ['auswertung', 'Auswertung'], ['typen', 'Schichttypen'], ['historie', 'Historie'], ['export', 'Export'], ['sicherung', 'Sicherung']];
   nav.innerHTML = punkte.map(([id, text]) => `<button data-seite="${id}" aria-current="${state.seite === id}">${text}</button>`).join('');
 }
 
@@ -41,6 +42,7 @@ async function zeichne() {
   if (state.seite === 'auswertung') return zeichneAuswertung();
   if (state.seite === 'typen') return zeichneTypen();
   if (state.seite === 'historie') return zeichneHistorie();
+  if (state.seite === 'export') return zeichneExport();
   if (state.seite === 'sicherung') return zeichneSicherung();
 }
 
@@ -345,6 +347,41 @@ async function zeichneHistorie() {
 }
 
 // ---------------------------------------------------------------- Sicherung
+async function zeichneExport() {
+  const alle = await db.eintraege.orderBy('datum').toArray();
+  const letzter = alle.length ? alle[alle.length - 1].datum : heuteStr();
+  app.innerHTML = `
+    <h1>Export in den Kalender</h1>
+    <p class="hinweis">Erzeugt eine Kalenderdatei (.ics) mit deinen Diensten. Jeder Dienst ist ein durchgehender Termin, Nachtdienste enden am Folgetag. Ruhetage und freie Tage kommen nicht hinein.</p>
+    <div class="box">
+      <label for="ex-von">Von</label><input id="ex-von" type="date" value="${heuteStr()}">
+      <label for="ex-bis">Bis</label><input id="ex-bis" type="date" value="${letzter}">
+      <p><label><input id="ex-wr" type="checkbox"> Wochenruhen (WR) als eigene Termine</label></p>
+      <p><button class="knopf" id="ex-los">Kalenderdatei erzeugen</button></p>
+      <p class="hinweis" id="ex-meldung"></p>
+    </div>
+    <h2>So kommt sie in Google Kalender</h2>
+    <ol class="hinweis">
+      <li>Lege in Google Kalender einen <b>eigenen Kalender</b> namens "Dienstplan" an (am PC: calendar.google.com, links bei "Weitere Kalender" auf +, "Neuen Kalender erstellen"). So kannst du ihn jederzeit komplett löschen und neu importieren.</li>
+      <li>Am PC: Zahnrad, "Einstellungen", links "Importieren &amp; Exportieren", die Datei auswählen, unter "Zum Kalender hinzufügen" den Kalender "Dienstplan" wählen, "Importieren".</li>
+      <li>Am Handy: die heruntergeladene Datei antippen und mit "Kalender" öffnen, dann den Kalender "Dienstplan" wählen.</li>
+      <li>Nach Änderungen im Plan die Datei neu erzeugen und wieder importieren. Geänderte Dienste werden dabei ersetzt, sie verdoppeln sich nicht. Ein Dienst, den du im Plan gelöscht hast, bleibt im Google Kalender stehen, am einfachsten den Kalender "Dienstplan" vorher leeren.</li>
+    </ol>`;
+  document.getElementById('ex-los').onclick = async () => {
+    const meld = document.getElementById('ex-meldung');
+    const von = document.getElementById('ex-von').value, bis = document.getElementById('ex-bis').value;
+    if (!von || !bis || von > bis) { meld.textContent = 'Bitte einen gültigen Zeitraum wählen.'; return; }
+    const { text, anzahl } = icsErzeugen(await db.eintraege.toArray(), await db.wochenruhen.toArray(), { von, bis, mitWr: document.getElementById('ex-wr').checked });
+    if (!anzahl) { meld.textContent = 'In diesem Zeitraum gibt es keine Dienste.'; return; }
+    const datei = new File([text], `dienstplan-${von}-bis-${bis}.ics`, { type: 'text/calendar' });
+    meld.textContent = `${anzahl} Termine erzeugt.`;
+    if (navigator.canShare && navigator.canShare({ files: [datei] })) {
+      try { await navigator.share({ files: [datei] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(datei); a.download = datei.name; a.click();
+  };
+}
+
 async function zeichneSicherung() {
   const anz = { eintraege: await db.eintraege.count(), aenderungen: await db.aenderungen.count() };
   app.innerHTML = `
