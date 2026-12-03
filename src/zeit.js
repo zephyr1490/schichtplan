@@ -28,3 +28,13 @@ export const absMin = (datum, zeit) => tageNr(datum) * 1440 + minuten(zeit);
 export const absMinAusTag = (datum, minImTag) => tageNr(datum) * 1440 + minImTag;
 export const parseCsv = (text) =>
   text.trim().split(/\r?\n/).slice(1).map((z) => z.split(';'));
+
+// Kurzname für die Anzeige: 10007 -> Kr7, 10012/Z -> Kr12/Z, 600003 -> Verf. (Verfüger). Gespeichert wird weiter der echte Code.
+export function anzeigeName(code) {
+  const c = String(code ?? '');
+  let m = c.match(/^100(\d\d)(.*)$/);
+  if (m) return `Kr${parseInt(m[1], 10)}${m[2]}`;
+  m = c.match(/^6000(\d\d)$/);
+  if (m) return 'Verf.';
+  return c;
+}

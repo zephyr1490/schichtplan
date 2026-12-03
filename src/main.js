@@ -3,7 +3,7 @@ import { createDb } from './db.js';
 import { turnusImportieren, planErzeugen, eintragSetzen, eintragLoeschen, historie, wrAnteilBerechnen, zeitenVorschlag, folgetagKonflikt, planZuruecksetzen, allesLoeschen, wochenruhenFuerTag, wrVersetzen, historieEintragLoeschen } from './dienstplan.js';
 import { monatsDaten } from './ansicht.js';
 import { sicherungErstellen, sicherungEinspielen } from './sicherung.js';
-import { TAGE, addTage, wochentag, hhmm, minuten, absMin } from './zeit.js';
+import { TAGE, addTage, wochentag, hhmm, minuten, absMin, anzeigeName } from './zeit.js';
 import { auswertung, auswertungDrz, zeitraumFuer, hhmmMitZeichen } from './auswertung.js';
 
 const db = createDb('dienstplan');
@@ -128,11 +128,11 @@ function listeHtml(tage) {
   const zeilen = tage.map((t) => {
     const e = t.eintrag;
     const klassen = [e || !t.imPlan ? '' : 'frei', !t.imPlan ? 'frei' : '', t.wr.length ? 'wr' : '', t.reserve ? 'reserve' : '', t.wt === 0 ? 'woche' : '', t.datum === heute ? 'heute' : ''].join(' ');
-    const hinweise = [t.reserve ? 'Reserve' : '', ...t.wr, t.fortsetzung ? `${t.fortsetzung.code} bis ${t.fortsetzung.ende}` : '', e && e.nrv ? 'NRV' : '', e && e.kategorie && e.kategorie !== 'geplant' ? e.kategorie : '']
+    const hinweise = [t.fortsetzung ? `${anzeigeName(t.fortsetzung.code)} bis ${t.fortsetzung.ende}` : '', t.reserve ? 'Verfüger' : '', ...t.wr, e && e.nrv ? 'NRV' : '', e && e.kategorie && e.kategorie !== 'geplant' ? e.kategorie : '']
       .filter(Boolean).join(' · ');
     return `<tr class="${klassen}"${t.imPlan ? ` data-datum="${t.datum}"` : ''}>
       <td class="kein-umbruch">${t.wtName} ${zweiStellig(t.tag)}.${zweiStellig(+t.datum.slice(5, 7))}.${t.wt === 0 && t.turnusWoche ? `<div class="klein">Wo ${t.turnusWoche}</div>` : ''}</td>
-      <td class="kein-umbruch">${e ? `<span class="code">${e.code}</span>` : (t.imPlan ? 'frei' : 'kein Plan')}</td>
+      <td class="kein-umbruch">${e ? `<span class="code">${anzeigeName(e.code)}</span>` : (t.wr.length ? '<b>WR</b>' : t.imPlan ? 'frei' : 'kein Plan')}</td>
       <td class="kein-umbruch">${e ? zeiten(e) : ''}</td>
       <td class="zahl">${e && e.baz ? e.baz : ''}</td>
       <td class="klein">${hinweise}</td></tr>`;
@@ -148,9 +148,9 @@ function rasterHtml(tage) {
     const e = t.eintrag;
     const klassen = ['tag', t.wr.length ? 'wr' : '', t.reserve ? 'reserve' : '', t.datum === heute ? 'heute' : ''].join(' ');
     return `<div class="${klassen}"${t.imPlan ? ` data-datum="${t.datum}"` : ''}><span class="nr">${t.tag}</span>
-      ${t.fortsetzung ? `<div class="klein">${t.fortsetzung.code} bis ${t.fortsetzung.ende}</div>` : ''}
-      ${e ? `<div class="code">${e.code}</div>${e.ruhe ? '' : `<div class="zeit">${e.beginn}–${e.ende}${e.endeFolgetag ? ' +1' : ''}</div>`}${e.nrv ? '<div class="klein">NRV</div>' : ''}` : ''}
-      ${t.wr.map((w) => `<div class="klein">${w}</div>`).join('')}</div>`;
+      ${t.fortsetzung ? `<div class="klein">${anzeigeName(t.fortsetzung.code)} bis ${t.fortsetzung.ende}</div>` : ''}
+      ${e ? `<div class="code">${anzeigeName(e.code)}</div>${e.ruhe ? '' : `<div class="zeit">${e.beginn}–${e.ende}${e.endeFolgetag ? ' +1' : ''}</div>`}${e.nrv ? '<div class="klein">NRV</div>' : ''}` : ''}
+      ${!e && t.wr.length ? '<div class="code">WR</div>' : ''}${t.wr.map((w) => (e ? w : w.replace(/^WR\s*/, '').replace('ganztägig', ''))).filter(Boolean).map((w) => `<div class="klein">${w}</div>`).join('')}</div>`;
   }).join('');
   const rest = (7 - ((tage[0].wt + tage.length) % 7)) % 7;
   return `<div class="raster">${kopf}${leer}${zellen}${'<div class="tag leer"></div>'.repeat(rest)}</div>`;
@@ -161,7 +161,7 @@ async function zeichneTypen() {
   const versionen = await db.schichtVersionen.toArray();
   versionen.sort((a, b) => a.code.localeCompare(b.code, 'de', { numeric: true }) || a.gueltigAb.localeCompare(b.gueltigAb));
   const zeilen = versionen.map((v) => `<tr class="${v.code.startsWith('6000') ? 'reserve' : ''}">
-    <td class="code">${v.code}</td><td class="klein">ab ${v.gueltigAb.split('-').reverse().join('.')}</td>
+    <td class="code">${v.code.startsWith('6000') ? `Verf. <span class="klein">${v.code}</span>` : anzeigeName(v.code)}</td><td class="klein">ab ${v.gueltigAb.split('-').reverse().join('.')}</td>
     ${TAGE.map((_, i) => { const r = v.regeln[i]; return `<td>${r ? `${r.beginn}–${r.ende}` : '<span class="klein">–</span>'}</td>`; }).join('')}</tr>`).join('');
   app.innerHTML = `
     <h1>Schichttypen</h1>
@@ -199,7 +199,7 @@ async function zeichneAuswertung() {
       : `Durchrechnungszeitraum ${kurz(a.anzeigeVon)}${a.anzeigeVon.slice(0, 4)} bis ${kurz(a.anzeigeBis)}${a.anzeigeBis.slice(0, 4)} (${a.tageImZeitraum} Tage). Soll: 5:30 je Tag. Wochen am Rand sind Teilwochen.${a.teilweise ? ' Nur ' + a.planTage + ' Tage liegen im Plan, nur diese werden gerechnet.' : ''}`}</p>
     ${a.wochen.length ? `<table><thead><tr><th></th><th class="zahl">Ist (bAZ)</th><th class="zahl">Soll</th><th class="zahl">Saldo</th></tr></thead><tbody>
       ${zeile('Bis gestern', a.bisHeute)}${zeile('Ganzer Zeitraum (laut Plan)', a.gesamt)}</tbody></table>
-    ${a.reserve.anzahl ? `<p class="hinweis">Darin sind ${a.reserve.anzahl} Reserve-Dienste (Platzhalter) mit zusammen ${hhmm(a.reserve.min)} enthalten. Die echten Dienste sind meist länger.</p>` : ''}
+    ${a.reserve.anzahl ? `<p class="hinweis">Darin sind ${a.reserve.anzahl} Verfüger-Dienste (Platzhalter) mit zusammen ${hhmm(a.reserve.min)} enthalten. Die echten Dienste sind meist länger.</p>` : ''}
     <h2>Pro Woche</h2>
     <table><thead><tr><th>Woche</th><th class="zahl">Ist</th><th class="zahl">Soll</th><th class="zahl">${kw ? '+/− zu 38:30' : '+/− zum Soll'}</th><th class="zahl">Saldo gesamt</th></tr></thead><tbody>
       ${a.wochen.map((w) => `<tr><td class="kein-umbruch">${kurz(w.von)}–${kurz(w.bis)}${w.teilwoche ? ` (${w.tage} Tage)` : ''}</td><td class="zahl">${hhmm(Math.round(w.ist))}</td><td class="zahl">${hhmm(Math.round(w.soll))}</td><td class="zahl">${hhmmMitZeichen(Math.round(w.saldo))}</td><td class="zahl">${hhmmMitZeichen(Math.round(w.kumuliert))}</td></tr>`).join('')}</tbody></table>` : '<p>In diesem Zeitraum gibt es noch keinen Plan.</p>'}
@@ -209,7 +209,7 @@ async function zeichneAuswertung() {
 // ---------------------------------------------------------------- Tag bearbeiten
 const KATEGORIEN = [['geplant', 'Geplant'], ['aenderung', 'Änderung'], ['zusatzschicht', 'Zusatzschicht']];
 const fmtZeitpunkt = (iso) => { const d = new Date(iso); return `${zweiStellig(d.getDate())}.${zweiStellig(d.getMonth() + 1)}.${d.getFullYear()} ${zweiStellig(d.getHours())}:${zweiStellig(d.getMinutes())}`; };
-const beschr = (x) => (!x ? 'frei' : x.ruhe ? `Ruhe${x.nrv ? ' NRV' : ''}` : `${x.code} ${x.beginn}–${x.ende}${x.nrv ? ' NRV' : ''}`);
+const beschr = (x) => (!x ? 'frei' : x.ruhe ? `Ruhe${x.nrv ? ' NRV' : ''}` : `${anzeigeName(x.code)} ${x.beginn}–${x.ende}${x.nrv ? ' NRV' : ''}`);
 const datumKurz = (d) => `${TAGE[wochentag(d)]} ${d.slice(8)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
 
 const wrZeit = (t) => `${TAGE[wochentag(t.slice(0, 10))]} ${t.slice(8, 10)}.${t.slice(5, 7)}. ${t.slice(11)}`;
@@ -231,7 +231,7 @@ async function oeffneTag(datum) {
       <p class="hinweis">Jetzt: ${e ? beschr(e) : 'frei'}</p>
       <label for="f-code">Schicht</label>
       <input id="f-code" list="codes" value="${e && !e.ruhe ? e.code : ''}" autocomplete="off">
-      <datalist id="codes">${codes.map((c) => `<option value="${c}">`).join('')}</datalist>
+      <datalist id="codes">${codes.map((c) => `<option value="${c}" label="${anzeigeName(c)}">`).join('')}</datalist>
       <div class="zeile">
         <div><label for="f-beginn">Beginn</label><input id="f-beginn" type="time" value="${e && e.beginn ? e.beginn : ''}"></div>
         <div><label for="f-ende">Ende</label><input id="f-ende" type="time" value="${e && e.ende ? e.ende : ''}"></div>
@@ -272,8 +272,8 @@ async function oeffneTag(datum) {
     if (!b || !en) { el('f-wr').textContent = ''; el('f-info').textContent = ''; return; }
     const k = await folgetagKonflikt(db, datum, { beginn: b, ende: en });
     if (k) el('f-folge').textContent = k.reserve
-      ? `Hinweis: Der Reserve-Dienst am Folgetag (${k.eintrag.code}, ${k.eintrag.beginn}–${k.eintrag.ende}) fällt in diesen Dienst und wird beim Speichern entfernt.`
-      : `Achtung: Überschneidung mit ${k.eintrag.code} am Folgetag (${k.eintrag.beginn}–${k.eintrag.ende}).`;
+      ? `Hinweis: Der Verfüger-Dienst am Folgetag (${anzeigeName(k.eintrag.code)}, ${k.eintrag.beginn}–${k.eintrag.ende}) fällt in diesen Dienst und wird beim Speichern entfernt.`
+      : `Achtung: Überschneidung mit ${anzeigeName(k.eintrag.code)} am Folgetag (${k.eintrag.beginn}–${k.eintrag.ende}).`;
     const r = wrAnteilBerechnen(wrs, datum, b, en);
     el('f-info').textContent = minuten(en) < minuten(b) ? 'Endet am Folgetag.' : '';
     el('f-wr').textContent = r.inWr ? `${hhmm(r.inWr)}h in der WR (${hhmm(r.ausserhalb)}h außerhalb)` : '';
